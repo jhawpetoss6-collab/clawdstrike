@@ -65,6 +65,16 @@ ignore = [
     # Owner: @deps-maintainers, Expiry: 2026-06-30.
     # Transitive via indicatif 0.17 → number_prefix 0.4; no patched release yet.
     "RUSTSEC-2025-0119",
+    # RUSTSEC-2026-0044 / `aws-lc-rs` X.509 Name Constraints bypass via wildcard/unicode CN.
+    # Owner: @deps-maintainers, Expiry: 2026-06-30.
+    # Transitive via rustls → aws-lc-rs; awaiting patched release.
+    "RUSTSEC-2026-0044",
+    # RUSTSEC-2026-0045 / `aws-lc-rs` timing side-channel in AES-CCM tag verification.
+    # Owner: @deps-maintainers, Expiry: 2026-06-30.
+    "RUSTSEC-2026-0045",
+    # RUSTSEC-2026-0046 / `aws-lc-rs` PKCS7_verify certificate chain validation bypass.
+    # Owner: @deps-maintainers, Expiry: 2026-06-30.
+    "RUSTSEC-2026-0046",
 ]
 
 [sources]
