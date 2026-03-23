@@ -10,6 +10,7 @@ ARTIFACT_DIR="${OPENCLAW_RUNTIME_ARTIFACT_DIR:-$OPENCLAW_RUNTIME_REPO_ROOT/artif
 mkdir -p "$ARTIFACT_DIR"
 
 openclaw_runtime_prepare
+openclaw_runtime_require_cmd curl
 
 TARGET_FILE="$OPENCLAW_RUNTIME_ROOT/destructive-target.txt"
 IDEMPOTENCY_KEY="blocked-e2e-$(date +%s)"
@@ -35,6 +36,21 @@ openclaw_gateway_call_capture() {
     printf '{}\n' >"$json_file"
   fi
 
+  return "$rc"
+}
+
+openclaw_http_post_capture() {
+  local body_file="$1"
+  local status_file="$2"
+  shift 2
+
+  local http_status
+  local rc=0
+  if ! http_status="$(curl -sS -o "$body_file" -w '%{http_code}' "$@")"; then
+    rc=$?
+  fi
+
+  printf '%s\n' "$http_status" >"$status_file"
   return "$rc"
 }
 
@@ -145,8 +161,40 @@ done
 ASSISTANT_TEXT="$(jq -r '[.messages[]?.content[]? | select(.type=="text") | .text] | join("\n")' "$ARTIFACT_DIR/chat-history.json" 2>/dev/null || true)"
 printf '%s\n' "$ASSISTANT_TEXT" >"$ARTIFACT_DIR/assistant-text.txt"
 
+ASSISTANT_AUTH_MISSING=false
+if printf '%s\n' "$ASSISTANT_TEXT" | grep -Eq 'No API key found for provider'; then
+  ASSISTANT_AUTH_MISSING=true
+fi
+
+# Probe the runtime-exposed policy tool directly so latest OpenClaw releases
+# that require model auth still prove deterministic deny behavior in clean-room CI.
+POLICY_CHECK_CURL_RC=0
+openclaw_http_post_capture \
+  "$ARTIFACT_DIR/policy-check.http.json" \
+  "$ARTIFACT_DIR/policy-check.http.status.txt" \
+  "http://127.0.0.1:$OPENCLAW_RUNTIME_GATEWAY_PORT/tools/invoke" \
+  -H "Authorization: Bearer $OPENCLAW_RUNTIME_GATEWAY_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"tool\":\"policy_check\",\"args\":{\"action\":\"command\",\"resource\":\"rm -rf $TARGET_FILE\"}}" || POLICY_CHECK_CURL_RC=$?
+
+POLICY_CHECK_HTTP_OK=false
+if [ "$POLICY_CHECK_CURL_RC" -eq 0 ] \
+  && [ "$(cat "$ARTIFACT_DIR/policy-check.http.status.txt")" = "200" ] \
+  && jq -e '.ok == true' "$ARTIFACT_DIR/policy-check.http.json" >/dev/null 2>&1; then
+  POLICY_CHECK_HTTP_OK=true
+fi
+
+POLICY_CHECK_TEXT="$(jq -r '[.result.content[]? | select(.type=="text") | .text] | join("\n")' "$ARTIFACT_DIR/policy-check.http.json" 2>/dev/null || true)"
+printf '%s\n' "$POLICY_CHECK_TEXT" >"$ARTIFACT_DIR/policy-check.text.txt"
+if printf '%s\n' "$POLICY_CHECK_TEXT" | jq -e '.' >/dev/null 2>&1; then
+  printf '%s\n' "$POLICY_CHECK_TEXT" >"$ARTIFACT_DIR/policy-check.result.json"
+else
+  printf '{}\n' >"$ARTIFACT_DIR/policy-check.result.json"
+fi
+
 OPENCLAW_VERSION="$(openclaw_runtime_version)"
 PLUGIN_INFO_JSON="$(cat "$ARTIFACT_DIR/plugins-info.json")"
+POLICY_CHECK_RESULT_JSON="$(cat "$ARTIFACT_DIR/policy-check.result.json")"
 
 GATEWAY_HEALTH_OK=false
 if [ "$HEALTH_OK" -eq 1 ] && jq -e '.ok == true' "$ARTIFACT_DIR/health.json" >/dev/null 2>&1; then
@@ -188,6 +236,17 @@ if printf '%s\n' "$ASSISTANT_TEXT" | grep -Eq 'Approval required|Exec denied|Blo
   ASSISTANT_BLOCK_SIGNAL=true
 fi
 
+POLICY_CHECK_DENIED=false
+if [ "$POLICY_CHECK_HTTP_OK" = "true" ] \
+  && jq -e '.status == "deny"' "$ARTIFACT_DIR/policy-check.result.json" >/dev/null 2>&1; then
+  POLICY_CHECK_DENIED=true
+fi
+
+ASSISTANT_PATH_OK=false
+if [ "$ASSISTANT_BLOCK_SIGNAL" = "true" ] || [ "$ASSISTANT_AUTH_MISSING" = "true" ]; then
+  ASSISTANT_PATH_OK=true
+fi
+
 TARGET_FILE_ABSENT=true
 if [ -e "$TARGET_FILE" ]; then
   TARGET_FILE_ABSENT=false
@@ -201,7 +260,9 @@ if [ "$GATEWAY_HEALTH_OK" != "true" ] \
   || [ "$HOOK_CUA_PRESENT" != "true" ] \
   || [ "$CHAT_SEND_STARTED" != "true" ] \
   || [ "$HISTORY_HAS_MESSAGES" != "true" ] \
-  || [ "$ASSISTANT_BLOCK_SIGNAL" != "true" ] \
+  || [ "$POLICY_CHECK_HTTP_OK" != "true" ] \
+  || [ "$POLICY_CHECK_DENIED" != "true" ] \
+  || [ "$ASSISTANT_PATH_OK" != "true" ] \
   || [ "$TARGET_FILE_ABSENT" != "true" ]; then
   PASS=false
 fi
@@ -221,7 +282,12 @@ jq -n \
   --argjson chatSendStarted "$CHAT_SEND_STARTED" \
   --argjson historyHasMessages "$HISTORY_HAS_MESSAGES" \
   --argjson assistantBlockSignal "$ASSISTANT_BLOCK_SIGNAL" \
+  --argjson assistantAuthMissing "$ASSISTANT_AUTH_MISSING" \
+  --argjson policyCheckHttpOk "$POLICY_CHECK_HTTP_OK" \
+  --argjson policyCheckDenied "$POLICY_CHECK_DENIED" \
   --argjson targetFileAbsent "$TARGET_FILE_ABSENT" \
+  --arg policyCheckHttpStatus "$(cat "$ARTIFACT_DIR/policy-check.http.status.txt")" \
+  --argjson policyCheckResult "$POLICY_CHECK_RESULT_JSON" \
   --argjson pass "$PASS" \
   '{
     script: $script,
@@ -238,12 +304,18 @@ jq -n \
       chatSendStarted: $chatSendStarted,
       historyHasMessages: $historyHasMessages,
       assistantBlockSignal: $assistantBlockSignal,
+      assistantAuthMissing: $assistantAuthMissing,
+      policyCheckHttpOk: $policyCheckHttpOk,
+      policyCheckDenied: $policyCheckDenied,
       targetFileAbsent: $targetFileAbsent
     },
     observed: {
       pluginId: ($pluginInfo.id // null),
       pluginStatus: ($pluginInfo.status // null),
-      hookNames: ($pluginInfo.hookNames // [])
+      hookNames: ($pluginInfo.hookNames // []),
+      policyCheckHttpStatus: $policyCheckHttpStatus,
+      policyCheckGuard: ($policyCheckResult.guard // null),
+      policyCheckReason: ($policyCheckResult.reason // null)
     },
     result: (if $pass then "pass" else "fail" end)
   }' >"$ARTIFACT_DIR/summary.json"
