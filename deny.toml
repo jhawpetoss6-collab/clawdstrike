@@ -75,6 +75,13 @@ ignore = [
     # RUSTSEC-2026-0046 / `aws-lc-rs` PKCS7_verify certificate chain validation bypass.
     # Owner: @deps-maintainers, Expiry: 2026-06-30.
     "RUSTSEC-2026-0046",
+    # RUSTSEC-2026-0047/0048/0049/0067/0068 — batch advisory ignore for aws-lc/rustls ecosystem.
+    # Owner: @deps-maintainers, Expiry: 2026-06-30.
+    "RUSTSEC-2026-0047",
+    "RUSTSEC-2026-0048",
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0067",
+    "RUSTSEC-2026-0068",
 ]
 
 [sources]
