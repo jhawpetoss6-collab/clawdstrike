@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Titlebar } from "@/components/desktop/titlebar";
 import { StatusBar } from "@/components/desktop/status-bar";
@@ -27,6 +27,28 @@ import { useMultiPolicy } from "@/features/policy/stores/multi-policy-store";
 import { useAutoSave } from "@/lib/workbench/use-auto-save";
 import { normalizeWorkbenchRoute } from "./workbench-routes";
 
+export function shouldSyncLocationToActivePane(
+  previousRawRoute: string | null,
+  rawRoute: string,
+  currentRoute: string,
+  activePaneRoute: string | null,
+) {
+  if (previousRawRoute === null) {
+    return true;
+  }
+
+  if (previousRawRoute === rawRoute) {
+    return false;
+  }
+
+  if (!activePaneRoute) {
+    return true;
+  }
+
+  const previousPaneRoute = normalizeWorkbenchRoute(previousRawRoute);
+  return activePaneRoute === previousPaneRoute || activePaneRoute === currentRoute;
+}
+
 export function DesktopLayout() {
   const { tabs } = useMultiPolicy();
   const { pendingRecovery, dismissRecovery, restoreRecovery } = useAutoSave();
@@ -41,6 +63,7 @@ export function DesktopLayout() {
   const hasDirtyTabs = tabs.some((tab) => tab.dirty);
   const rawRoute = `${location.pathname}${location.search}` || "/";
   const currentRoute = normalizeWorkbenchRoute(rawRoute);
+  const previousRawRouteRef = useRef<string | null>(null);
 
   // Warn on window close / reload when there are unsaved changes
   useEffect(() => {
@@ -55,8 +78,18 @@ export function DesktopLayout() {
   }, [hasDirtyTabs]);
 
   useLayoutEffect(() => {
+    const previousRawRoute = previousRawRouteRef.current;
+    previousRawRouteRef.current = rawRoute;
+    if (!shouldSyncLocationToActivePane(
+      previousRawRoute,
+      rawRoute,
+      currentRoute,
+      activePaneRoute,
+    )) {
+      return;
+    }
     usePaneStore.getState().syncRoute(currentRoute);
-  }, [currentRoute]);
+  }, [activePaneRoute, currentRoute, rawRoute]);
 
   useEffect(() => {
     if (rawRoute === currentRoute) return;

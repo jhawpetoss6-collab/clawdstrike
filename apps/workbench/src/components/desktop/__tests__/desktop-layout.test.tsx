@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { screen } from "@testing-library/react";
 import { cleanup, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { DesktopLayout } from "../desktop-layout";
+import { DesktopLayout, shouldSyncLocationToActivePane } from "../desktop-layout";
 
 let hasDirtyBackgroundTabs = false;
 
@@ -240,5 +240,19 @@ describe("DesktopLayout", () => {
     window.dispatchEvent(event);
 
     expect(preventDefault).toHaveBeenCalled();
+  });
+
+  it("skips syncing a stale browser route into a pane that already switched views", () => {
+    expect(
+      shouldSyncLocationToActivePane("/overview", "/home", "/home", "/editor"),
+    ).toBe(false);
+    expect(
+      shouldSyncLocationToActivePane(
+        "/editor",
+        "/lab?tab=simulate",
+        "/lab?tab=simulate",
+        "/editor",
+      ),
+    ).toBe(true);
   });
 });

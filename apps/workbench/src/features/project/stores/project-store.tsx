@@ -2,7 +2,11 @@ import { create } from "zustand";
 import { createSelectors } from "@/lib/create-selectors";
 import type { FileType } from "@/lib/workbench/file-type-registry";
 import { getFileTypeByExtension } from "@/lib/workbench/file-type-registry";
+import { usePolicyTabsStore } from "@/features/policy/stores/policy-tabs-store";
+import { getDocumentIdentityStore } from "@/lib/workbench/detection-workflow/document-identity-store";
 import {
+  getProjectPathBasename,
+  isValidProjectBasename,
   replaceProjectPathBasename,
   stripProjectRoot,
 } from "@/features/project/utils/resolve-project-path";
@@ -248,6 +252,35 @@ function inferFileTypeFromPath(relPath: string, name: string): FileType {
   return "clawdstrike_policy";
 }
 
+function moveFileStatus(
+  fileStatuses: Map<string, FileStatus>,
+  oldRelPath: string,
+  newRelPath: string,
+): Map<string, FileStatus> {
+  const existingStatus = fileStatuses.get(oldRelPath);
+  if (!existingStatus) {
+    return fileStatuses;
+  }
+
+  const next = new Map(fileStatuses);
+  next.delete(oldRelPath);
+  next.set(newRelPath, existingStatus);
+  return next;
+}
+
+function deleteFileStatus(
+  fileStatuses: Map<string, FileStatus>,
+  relPath: string,
+): Map<string, FileStatus> {
+  if (!fileStatuses.has(relPath)) {
+    return fileStatuses;
+  }
+
+  const next = new Map(fileStatuses);
+  next.delete(relPath);
+  return next;
+}
+
 // ---- Zustand store ----
 
 interface ProjectStoreState extends ProjectState {
@@ -345,12 +378,17 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
       const { project } = get();
       if (!project) return null;
 
+      const trimmedName = fileName.trim();
+      if (!isValidProjectBasename(trimmedName)) {
+        return null;
+      }
+
       const { createDetectionFile } = await import("@/lib/tauri-bridge");
-      const savedPath = await createDetectionFile(parentDirPath, fileName, fileType);
+      const savedPath = await createDetectionFile(parentDirPath, trimmedName, fileType);
       if (!savedPath) return null;
 
       // Compute the relative path within the project.
-      const relPath = stripProjectRoot(project.rootPath, savedPath) || fileName;
+      const relPath = stripProjectRoot(project.rootPath, savedPath) || trimmedName;
 
       // Compute parent relative path.
       const parentRelPath = stripProjectRoot(project.rootPath, parentDirPath);
@@ -360,8 +398,8 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
 
       const newNode: ProjectFile = {
         path: relPath,
-        name: fileName,
-        fileType: inferFileTypeFromPath(relPath, fileName),
+        name: trimmedName,
+        fileType: inferFileTypeFromPath(relPath, trimmedName),
         isDirectory: false,
         depth,
       };
@@ -388,7 +426,12 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
       const { project } = get();
       if (!project) return false;
 
-      const newPath = replaceProjectPathBasename(oldPath, newName);
+      const trimmedName = newName.trim();
+      if (!isValidProjectBasename(trimmedName)) {
+        return false;
+      }
+
+      const newPath = replaceProjectPathBasename(oldPath, trimmedName);
 
       const { renameDetectionFile } = await import("@/lib/tauri-bridge");
       const ok = await renameDetectionFile(oldPath, newPath);
@@ -400,14 +443,29 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
       const newFiles = mutateTree(project.files, oldRelPath, (siblings, idx) => {
         siblings[idx] = {
           ...siblings[idx],
-          name: newName,
+          name: trimmedName,
           path: newRelPath,
-          fileType: inferFileTypeFromPath(newRelPath, newName),
+          fileType: inferFileTypeFromPath(newRelPath, trimmedName),
         };
         return sortChildren(siblings);
       });
 
-      set({ project: { ...project, files: newFiles } });
+      const tabsStore = usePolicyTabsStore.getState();
+      const previousName = getProjectPathBasename(oldPath);
+      const matchingTabs = tabsStore.tabs.filter((tab) => tab.filePath === oldPath);
+      for (const tab of matchingTabs) {
+        tabsStore.setFilePath(tab.id, newPath);
+        if (tab.name === previousName) {
+          tabsStore.renameTab(tab.id, trimmedName);
+        }
+      }
+
+      getDocumentIdentityStore().move(oldPath, newPath);
+
+      set({
+        project: { ...project, files: newFiles },
+        fileStatuses: moveFileStatus(get().fileStatuses, oldRelPath, newRelPath),
+      });
       return true;
     },
 
@@ -427,7 +485,20 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
         return siblings;
       });
 
-      set({ project: { ...project, files: newFiles } });
+      const tabsStore = usePolicyTabsStore.getState();
+      const tabsToClose = tabsStore.tabs
+        .filter((tab) => tab.filePath === filePath)
+        .map((tab) => tab.id);
+      for (const tabId of tabsToClose) {
+        tabsStore.closeTab(tabId);
+      }
+
+      getDocumentIdentityStore().unregister(filePath);
+
+      set({
+        project: { ...project, files: newFiles },
+        fileStatuses: deleteFileStatus(get().fileStatuses, relPath),
+      });
       return true;
     },
 

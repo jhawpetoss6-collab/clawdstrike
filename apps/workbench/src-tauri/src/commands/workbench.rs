@@ -1669,7 +1669,9 @@ pub async fn search_in_project(
         let mut files_with_matches = 0usize;
         let mut truncated = false;
 
-        'outer: for file_path in &file_paths {
+        let mut search_limit_hit = false;
+
+        for file_path in &file_paths {
             let content = match std::fs::read_to_string(file_path) {
                 Ok(c) => c,
                 Err(_) => continue, // skip binary/unreadable files
@@ -1719,7 +1721,8 @@ pub async fn search_in_project(
                 for (match_start, match_end) in line_matches {
                     if all_matches.len() >= MAX_SEARCH_MATCHES {
                         truncated = true;
-                        break 'outer;
+                        search_limit_hit = true;
+                        break;
                     }
 
                     // Truncate line content to MAX_LINE_CONTENT_LEN.
@@ -1740,10 +1743,18 @@ pub async fn search_in_project(
                         match_end: clamped_end,
                     });
                 }
+
+                if search_limit_hit {
+                    break;
+                }
             }
 
             if file_had_match {
                 files_with_matches += 1;
+            }
+
+            if search_limit_hit {
+                break;
             }
         }
 
@@ -2534,6 +2545,29 @@ guards: {}
         );
         assert_eq!(first_match.match_start, MAX_LINE_CONTENT_LEN);
         assert_eq!(first_match.match_end, MAX_LINE_CONTENT_LEN);
+    }
+
+    #[tokio::test]
+    async fn search_in_project_counts_the_file_that_hits_the_match_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("many-matches.txt");
+        let content = std::iter::repeat_n("needle\n", MAX_SEARCH_MATCHES + 1).collect::<String>();
+        std::fs::write(&file_path, content).unwrap();
+
+        let result = search_in_project(
+            dir.path().to_string_lossy().to_string(),
+            "needle".into(),
+            true,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert!(result.truncated);
+        assert_eq!(result.file_count, 1);
+        assert_eq!(result.total_matches, MAX_SEARCH_MATCHES);
+        assert_eq!(result.matches.len(), MAX_SEARCH_MATCHES);
     }
 
     #[cfg(unix)]
