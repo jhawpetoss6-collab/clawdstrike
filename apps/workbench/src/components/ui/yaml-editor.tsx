@@ -1,6 +1,6 @@
 import { useRef, useEffect, useMemo } from "react";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightSpecialChars, drawSelection, rectangularSelection, highlightActiveLineGutter, type ViewUpdate } from "@codemirror/view";
-import { EditorState, Compartment, type Extension } from "@codemirror/state";
+import { EditorSelection, EditorState, Compartment, type Extension } from "@codemirror/state";
 import { yaml } from "@codemirror/lang-yaml";
 import { json } from "@codemirror/lang-json";
 import { syntaxHighlighting, HighlightStyle, foldGutter, bracketMatching, indentOnInput, foldKeymap } from "@codemirror/language";
@@ -17,6 +17,11 @@ import { yaraLanguage } from "@/lib/workbench/yara-language";
 import type { FileType } from "@/lib/workbench/file-type-registry";
 import { useGeneralSettings, type FontSize } from "@/features/settings/use-general-settings";
 import { useSpiritStore } from "@/features/spirit/stores/spirit-store";
+import {
+  consumePendingEditorReveal,
+  listenForEditorReveal,
+  type EditorRevealTarget,
+} from "@/lib/workbench/editor-reveal";
 
 // ---- Active editor tracking ----
 
@@ -45,6 +50,26 @@ export interface YamlEditorProps {
   errors?: YamlEditorError[];
   className?: string;
   fileType?: FileType;
+  filePath?: string | null;
+}
+
+function applyEditorReveal(view: EditorView, target: EditorRevealTarget): void {
+  const lineNumber = Math.min(Math.max(target.lineNumber, 1), view.state.doc.lines);
+  const line = view.state.doc.line(lineNumber);
+  const lineLength = line.to - line.from;
+  const startOffset = Math.min(Math.max((target.startColumn ?? 1) - 1, 0), lineLength);
+  const endOffset = Math.min(
+    Math.max((target.endColumn ?? target.startColumn ?? 1) - 1, startOffset),
+    lineLength,
+  );
+  const anchor = line.from + startOffset;
+  const head = line.from + endOffset;
+
+  view.dispatch({
+    selection: EditorSelection.range(anchor, head),
+    effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+  });
+  view.focus();
 }
 
 // ---- ClawdStrike brand theme ----
@@ -358,6 +383,7 @@ export function YamlEditor({
   errors = [],
   className,
   fileType,
+  filePath,
 }: YamlEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -476,6 +502,30 @@ export function YamlEditor({
       ],
     });
   }, [accentColor, fontSize, themeCompartment, highlightCompartment]);
+
+  useEffect(() => {
+    if (!filePath) return;
+
+    return listenForEditorReveal((target) => {
+      if (target.filePath !== filePath) return;
+
+      consumePendingEditorReveal(filePath);
+      const view = viewRef.current;
+      if (view) {
+        applyEditorReveal(view, target);
+      }
+    });
+  }, [filePath]);
+
+  useEffect(() => {
+    if (!filePath) return;
+
+    const view = viewRef.current;
+    const pendingReveal = consumePendingEditorReveal(filePath);
+    if (view && pendingReveal) {
+      applyEditorReveal(view, pendingReveal);
+    }
+  }, [filePath, value]);
 
   // Sync external value changes into the editor (e.g. when visual panel edits arrive)
   useEffect(() => {

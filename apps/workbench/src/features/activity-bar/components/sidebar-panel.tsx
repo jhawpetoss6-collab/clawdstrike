@@ -1,7 +1,9 @@
 import { useActivityBarStore } from "../stores/activity-bar-store";
 import { ExplorerPanel } from "@/components/workbench/explorer/explorer-panel";
 import { useProjectStore } from "@/features/project/stores/project-store";
+import { resolveProjectPath } from "@/features/project/utils/resolve-project-path";
 import { usePaneStore } from "@/features/panes/pane-store";
+import { useWorkbench } from "@/features/policy/stores/multi-policy-store";
 import { HeartbeatPanel } from "../panels/heartbeat-panel";
 import { SentinelPanel } from "../panels/sentinel-panel";
 import { FindingsPanel } from "../panels/findings-panel";
@@ -27,15 +29,16 @@ function ExplorerPanelConnected() {
   const formatFilter = useProjectStore.use.formatFilter();
   const fileStatuses = useProjectStore.use.fileStatuses();
   const actions = useProjectStore.use.actions();
+  const { openFileByPath } = useWorkbench();
+
+  const resolveFilePath = (filePath: string) => resolveProjectPath(project?.rootPath, filePath);
 
   return (
     <ExplorerPanel
       project={project}
       onToggleDir={actions.toggleDir}
-      onOpenFile={(file) => {
-        // TODO: Load file content via openFileByPath before opening the editor pane.
-        // openFileByPath is only available through the useWorkbench() React context,
-        // which is not accessible here. For now we open the pane without pre-loading.
+      onOpenFile={async (file) => {
+        await openFileByPath(resolveFilePath(file.path));
         usePaneStore.getState().openApp("/editor", file.name);
       }}
       onExpandAll={actions.expandAll}
@@ -49,29 +52,20 @@ function ExplorerPanelConnected() {
         const savedPath = await actions.createFile(parentPath, fileName, "clawdstrike_policy");
         if (savedPath) {
           // Compute relative path for status key.
-          const project = useProjectStore.getState().project;
-          const relPath = project && savedPath.startsWith(project.rootPath)
-            ? savedPath.slice(project.rootPath.length).replace(/^\//, "")
+          const currentProject = useProjectStore.getState().project;
+          const relPath = currentProject && savedPath.startsWith(currentProject.rootPath)
+            ? savedPath.slice(currentProject.rootPath.length).replace(/^\//, "")
             : fileName;
           actions.setFileStatus(relPath, { modified: true });
+          await openFileByPath(savedPath);
           usePaneStore.getState().openApp("/editor", fileName);
         }
       }}
       onRenameFile={async (file, newName) => {
-        // Resolve relative path against project root when available
-        const rootPath = useProjectStore.getState().project?.rootPath;
-        const resolvedPath = rootPath && !file.path.startsWith("/")
-          ? `${rootPath}/${file.path}`
-          : file.path;
-        await actions.renameFile(resolvedPath, newName);
+        await actions.renameFile(resolveFilePath(file.path), newName);
       }}
       onDeleteFile={async (file) => {
-        // Resolve relative path against project root when available
-        const rootPath = useProjectStore.getState().project?.rootPath;
-        const resolvedPath = rootPath && !file.path.startsWith("/")
-          ? `${rootPath}/${file.path}`
-          : file.path;
-        await actions.deleteFile(resolvedPath);
+        await actions.deleteFile(resolveFilePath(file.path));
       }}
     />
   );

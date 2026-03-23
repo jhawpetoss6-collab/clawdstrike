@@ -9,7 +9,10 @@ import type {
   SearchResultGroup,
 } from "@/features/search/stores/search-store";
 import { useProjectStore } from "@/features/project/stores/project-store";
+import { resolveProjectPath } from "@/features/project/utils/resolve-project-path";
 import { usePaneStore } from "@/features/panes/pane-store";
+import { useWorkbench } from "@/features/policy/stores/multi-policy-store";
+import { requestEditorReveal } from "@/lib/workbench/editor-reveal";
 
 // ---- Types ----
 
@@ -312,6 +315,7 @@ export function SearchPanelConnected() {
   const error = useSearchStore.use.error();
   const actions = useSearchStore.use.actions();
   const project = useProjectStore.use.project();
+  const { openFileByPath } = useWorkbench();
 
   return (
     <SearchPanel
@@ -326,11 +330,17 @@ export function SearchPanelConnected() {
       onQueryChange={actions.setQuery}
       onOptionToggle={(key) => actions.setOption(key, !options[key])}
       onSearch={() => project && actions.performSearch(project.rootPath)}
-      onResultClick={(match) => {
-        // TODO: Load file content via openFileByPath and navigate to match.lineNumber.
-        // openFileByPath is only available through the useWorkbench() React context,
-        // which is not accessible from this connected component. For now we open
-        // the editor pane without pre-loading or scrolling to the match position.
+      onResultClick={async (match) => {
+        if (!project) return;
+
+        const filePath = resolveProjectPath(project.rootPath, match.filePath);
+        await openFileByPath(filePath);
+        requestEditorReveal({
+          filePath,
+          lineNumber: match.lineNumber,
+          startColumn: match.matchStart + 1,
+          endColumn: match.matchEnd + 1,
+        });
         usePaneStore.getState().openApp("/editor", match.filePath);
       }}
     />

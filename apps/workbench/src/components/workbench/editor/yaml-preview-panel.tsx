@@ -150,6 +150,7 @@ export function YamlPreviewPanel({ fileType }: YamlPreviewPanelProps) {
             onChange={() => {}}
             readOnly
             fileType={fileType}
+            filePath={state.filePath}
           />
         ) : (
           <YamlEditor
@@ -157,6 +158,7 @@ export function YamlPreviewPanel({ fileType }: YamlPreviewPanelProps) {
             onChange={handleYamlChange}
             errors={editorErrors}
             fileType={fileType}
+            filePath={state.filePath}
           />
         )}
       </div>
