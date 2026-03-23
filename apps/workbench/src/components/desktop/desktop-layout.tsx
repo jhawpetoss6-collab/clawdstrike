@@ -21,6 +21,8 @@ import { InitCommands } from "@/lib/commands/init-commands";
 import { SpiritFieldInjector } from "@/features/spirit/components/spirit-field-injector";
 import { SpiritMoodReactor } from "@/features/spirit/components/spirit-mood-reactor";
 import { SpiritExperienceTracker } from "@/features/spirit/components/spirit-experience-tracker";
+import { HuntTelemetryBridge } from "@/features/hunt/components/HuntTelemetryBridge";
+import { ObservatoryTelemetryBridge } from "@/features/observatory/components/ObservatoryTelemetryBridge";
 import { useMultiPolicy } from "@/features/policy/stores/multi-policy-store";
 import { useAutoSave } from "@/lib/workbench/use-auto-save";
 import { normalizeWorkbenchRoute } from "./workbench-routes";
@@ -83,6 +85,10 @@ export function DesktopLayout() {
       <SpiritMoodReactor />
       {/* Spirit experience tracker — grants XP on probe completion and lint pass events */}
       <SpiritExperienceTracker />
+      {/* Shared hunt telemetry bridge — exposes live hunt state beyond the Hunt pane */}
+      <HuntTelemetryBridge />
+      {/* Observatory live adapter — derives routeable observatory state from hunt telemetry */}
+      <ObservatoryTelemetryBridge />
       {/* Command registry initialization + global keyboard shortcuts */}
       <InitCommands />
       <ShortcutProvider />

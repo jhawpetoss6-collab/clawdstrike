@@ -27,6 +27,10 @@ changing the product center of gravity from a multi-plugin SDR launcher to:
 
 - [Workspace Shell](./workspace-shell/README.md) - native-backed filesystem, editor, search,
   terminal, and git planning set for the desktop app; currently the active Codex swarm initiative
+- [Observatory Analyst Experience](./observatory-analyst-experience/README.md) - analyst-grade
+  observatory follow-up
+  for explainability, guided probes, replay intelligence, scene intelligence, and runtime
+  decomposition in `apps/workbench`
 
 ## Source Material
 
