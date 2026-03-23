@@ -1547,7 +1547,7 @@ fn build_search_regex(
 ) -> Result<regex::Regex, String> {
     let pattern = if use_regex {
         if whole_word {
-            format!(r"\b{}\b", query)
+            format!(r"\b(?:{})\b", query)
         } else {
             query.to_string()
         }
@@ -2513,6 +2513,16 @@ guards: {}
         assert_eq!(first_match.line_content, "foo ẞ bar");
         assert_eq!(first_match.match_start, 4);
         assert_eq!(first_match.match_end, 5);
+    }
+
+    #[test]
+    fn build_search_regex_wraps_whole_word_regex_queries_in_non_capturing_group() {
+        let regex = build_search_regex("foo|bar", true, true, true).unwrap();
+
+        assert!(regex.is_match("foo"));
+        assert!(regex.is_match("bar"));
+        assert!(!regex.is_match("foobar"));
+        assert!(!regex.is_match("barista"));
     }
 
     #[tokio::test]
