@@ -9,9 +9,15 @@ import type {
   SearchResultGroup,
 } from "@/features/search/stores/search-store";
 import { useProjectStore } from "@/features/project/stores/project-store";
-import { resolveProjectPath } from "@/features/project/utils/resolve-project-path";
+import {
+  deriveSearchRootPath,
+  resolveProjectPath,
+} from "@/features/project/utils/resolve-project-path";
 import { usePaneStore } from "@/features/panes/pane-store";
-import { useWorkbench } from "@/features/policy/stores/multi-policy-store";
+import {
+  useMultiPolicy,
+  useWorkbench,
+} from "@/features/policy/stores/multi-policy-store";
 import { requestEditorReveal } from "@/lib/workbench/editor-reveal";
 
 // ---- Types ----
@@ -315,7 +321,12 @@ export function SearchPanelConnected() {
   const error = useSearchStore.use.error();
   const actions = useSearchStore.use.actions();
   const project = useProjectStore.use.project();
+  const { tabs } = useMultiPolicy();
   const { openFileByPath } = useWorkbench();
+  const searchRootPath = deriveSearchRootPath(
+    project?.rootPath,
+    tabs.map((tab) => tab.filePath).filter((filePath): filePath is string => Boolean(filePath)),
+  ) ?? project?.rootPath ?? null;
 
   return (
     <SearchPanel
@@ -329,11 +340,11 @@ export function SearchPanelConnected() {
       error={error}
       onQueryChange={actions.setQuery}
       onOptionToggle={(key) => actions.setOption(key, !options[key])}
-      onSearch={() => project && actions.performSearch(project.rootPath)}
+      onSearch={() => searchRootPath && actions.performSearch(searchRootPath)}
       onResultClick={async (match) => {
-        if (!project) return;
+        if (!searchRootPath) return;
 
-        const filePath = resolveProjectPath(project.rootPath, match.filePath);
+        const filePath = resolveProjectPath(searchRootPath, match.filePath);
         await openFileByPath(filePath);
         requestEditorReveal({
           filePath,

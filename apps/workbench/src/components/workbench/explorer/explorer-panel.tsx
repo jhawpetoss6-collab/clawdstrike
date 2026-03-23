@@ -10,6 +10,10 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { FILE_TYPE_REGISTRY, type FileType } from "@/lib/workbench/file-type-registry";
 import type { DetectionProject, ProjectFile, FileStatus } from "@/features/project/stores/project-store";
+import {
+  getProjectPathDirname,
+  resolveProjectPath,
+} from "@/features/project/utils/resolve-project-path";
 import { ExplorerTreeItem } from "./explorer-tree-item";
 import { ExplorerContextMenu } from "./explorer-context-menu";
 import { DeleteConfirmDialog } from "./delete-confirm-dialog";
@@ -406,9 +410,8 @@ export function ExplorerPanel({
             // If the context target is a directory, create in it. Otherwise use parent dir.
             const targetPath = contextMenu.file.isDirectory
               ? contextMenu.file.path
-              : contextMenu.file.path.substring(0, contextMenu.file.path.lastIndexOf("/")) || project.rootPath;
-            // For relative paths, resolve to absolute for the store action.
-            const absPath = targetPath.startsWith("/") ? targetPath : `${project.rootPath}/${targetPath}`;
+              : getProjectPathDirname(contextMenu.file.path) ?? project.rootPath;
+            const absPath = resolveProjectPath(project.rootPath, targetPath);
             setCreatingInDir(absPath);
             setContextMenu(null);
           }}

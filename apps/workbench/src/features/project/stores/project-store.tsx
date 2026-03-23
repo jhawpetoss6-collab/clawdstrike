@@ -2,6 +2,10 @@ import { create } from "zustand";
 import { createSelectors } from "@/lib/create-selectors";
 import type { FileType } from "@/lib/workbench/file-type-registry";
 import { getFileTypeByExtension } from "@/lib/workbench/file-type-registry";
+import {
+  replaceProjectPathBasename,
+  stripProjectRoot,
+} from "@/features/project/utils/resolve-project-path";
 
 // ---- Types ----
 
@@ -346,14 +350,10 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
       if (!savedPath) return null;
 
       // Compute the relative path within the project.
-      const relPath = savedPath.startsWith(project.rootPath)
-        ? savedPath.slice(project.rootPath.length).replace(/^\//, "")
-        : fileName;
+      const relPath = stripProjectRoot(project.rootPath, savedPath) || fileName;
 
       // Compute parent relative path.
-      const parentRelPath = parentDirPath.startsWith(project.rootPath)
-        ? parentDirPath.slice(project.rootPath.length).replace(/^\//, "")
-        : parentDirPath;
+      const parentRelPath = stripProjectRoot(project.rootPath, parentDirPath);
 
       // Compute depth from relative path segments.
       const depth = relPath.split("/").filter(Boolean).length - 1;
@@ -388,23 +388,14 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
       const { project } = get();
       if (!project) return false;
 
-      // Compute new absolute path by replacing the last segment.
-      const lastSlash = oldPath.lastIndexOf("/");
-      const newPath = lastSlash >= 0
-        ? oldPath.substring(0, lastSlash + 1) + newName
-        : newName;
+      const newPath = replaceProjectPathBasename(oldPath, newName);
 
       const { renameDetectionFile } = await import("@/lib/tauri-bridge");
       const ok = await renameDetectionFile(oldPath, newPath);
       if (!ok) return false;
 
-      // Compute relative paths.
-      const oldRelPath = oldPath.startsWith(project.rootPath)
-        ? oldPath.slice(project.rootPath.length).replace(/^\//, "")
-        : oldPath;
-      const newRelPath = newPath.startsWith(project.rootPath)
-        ? newPath.slice(project.rootPath.length).replace(/^\//, "")
-        : newPath;
+      const oldRelPath = stripProjectRoot(project.rootPath, oldPath);
+      const newRelPath = stripProjectRoot(project.rootPath, newPath);
 
       const newFiles = mutateTree(project.files, oldRelPath, (siblings, idx) => {
         siblings[idx] = {
@@ -429,9 +420,7 @@ const useProjectStoreBase = create<ProjectStoreState>()((set, get) => ({
       if (!ok) return false;
 
       // Compute relative path.
-      const relPath = filePath.startsWith(project.rootPath)
-        ? filePath.slice(project.rootPath.length).replace(/^\//, "")
-        : filePath;
+      const relPath = stripProjectRoot(project.rootPath, filePath);
 
       const newFiles = mutateTree(project.files, relPath, (siblings, idx) => {
         siblings.splice(idx, 1);

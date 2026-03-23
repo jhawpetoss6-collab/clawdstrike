@@ -1580,7 +1580,7 @@ fn byte_offset_to_char_offset(line: &str, byte_offset: usize) -> usize {
 }
 
 /// Walk a directory tree recursively, collecting file paths that are eligible for search.
-fn collect_search_files(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
+fn collect_search_files(dir: &Path, files: &mut Vec<PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
@@ -1598,19 +1598,26 @@ fn collect_search_files(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
             continue;
         }
 
-        // Use metadata() (follows symlinks) to get the canonical type.
-        let meta = match entry.metadata() {
-            Ok(m) => m,
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
             Err(_) => continue,
         };
 
-        if meta.is_dir() {
+        if file_type.is_symlink() {
+            continue;
+        }
+
+        if file_type.is_dir() {
             // Skip well-known large directories.
             if SKIP_DIRS.contains(&name_str.as_ref()) {
                 continue;
             }
-            collect_search_files(root, &entry.path(), files);
-        } else if meta.is_file() {
+            collect_search_files(&entry.path(), files);
+        } else if file_type.is_file() {
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(_) => continue,
+            };
             // Only include files with searchable extensions.
             if meta.len() > MAX_SEARCH_FILE_SIZE {
                 continue;
@@ -1656,7 +1663,7 @@ pub async fn search_in_project(
 
         // Collect eligible files.
         let mut file_paths = Vec::new();
-        collect_search_files(&root, &root, &mut file_paths);
+        collect_search_files(&root, &mut file_paths);
 
         let mut all_matches: Vec<SearchMatch> = Vec::new();
         let mut files_with_matches = 0usize;
@@ -1762,6 +1769,8 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
     use tempfile::NamedTempFile;
 
     /// A minimal valid policy YAML string for testing.
@@ -2525,6 +2534,40 @@ guards: {}
         );
         assert_eq!(first_match.match_start, MAX_LINE_CONTENT_LEN);
         assert_eq!(first_match.match_end, MAX_LINE_CONTENT_LEN);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn search_in_project_skips_symlinked_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside_root = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real");
+        let external_dir = outside_root.path().join("external");
+        let symlink_dir = dir.path().join("linked");
+
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&external_dir).unwrap();
+        std::fs::write(real_dir.join("inside.txt"), "needle\n").unwrap();
+        std::fs::write(external_dir.join("outside.txt"), "needle\n").unwrap();
+        symlink(&external_dir, &symlink_dir).unwrap();
+
+        let result = search_in_project(
+            dir.path().to_string_lossy().to_string(),
+            "needle".into(),
+            true,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+
+        let matched_files: Vec<&str> = result
+            .matches
+            .iter()
+            .map(|matched| matched.file_path.as_str())
+            .collect();
+
+        assert_eq!(matched_files, vec!["real/inside.txt"]);
     }
 
     // =======================================================================
