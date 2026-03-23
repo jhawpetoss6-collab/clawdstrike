@@ -1672,6 +1672,12 @@ if (typeof window !== "undefined") {
 // ---------------------------------------------------------------------------
 
 const _digestHydrationPending = new Set<string>();
+let _digestHydrationGeneration = 0;
+
+function resetDigestHydrationTracker(): void {
+  _digestHydrationGeneration += 1;
+  _digestHydrationPending.clear();
+}
 
 function queueFindingDigestHydration(record: SwarmFindingEnvelopeRecord): void {
   if (record.digest !== undefined) {
@@ -1681,9 +1687,13 @@ function queueFindingDigestHydration(record: SwarmFindingEnvelopeRecord): void {
   if (_digestHydrationPending.has(replayKey)) {
     return;
   }
+  const generation = _digestHydrationGeneration;
   _digestHydrationPending.add(replayKey);
   void hydrateFindingEnvelopeRecordDigest(record)
     .then((hydratedRecord) => {
+      if (generation !== _digestHydrationGeneration) {
+        return;
+      }
       const currentState = useSwarmFeedStoreBase.getState();
       const nextState = applyIngestFindingEnvelope(currentState, hydratedRecord);
       useSwarmFeedStoreBase.setState(nextState);
@@ -1693,7 +1703,9 @@ function queueFindingDigestHydration(record: SwarmFindingEnvelopeRecord): void {
       console.warn("[swarm-feed-store] finding digest hydration failed:", error);
     })
     .finally(() => {
-      _digestHydrationPending.delete(replayKey);
+      if (generation === _digestHydrationGeneration) {
+        _digestHydrationPending.delete(replayKey);
+      }
     });
 }
 
@@ -2061,6 +2073,7 @@ export function SwarmFeedProvider({ children }: { children: ReactNode }) {
   const initialized = useRef(false);
   if (!initialized.current) {
     initialized.current = true;
+    resetDigestHydrationTracker();
     const restored = loadPersistedSwarmFeed() ?? INITIAL_SWARM_FEED_STATE;
     lastSwarmFeedStorageSnapshot = readSwarmFeedStorageSnapshot();
     useSwarmFeedStoreBase.setState(restored);

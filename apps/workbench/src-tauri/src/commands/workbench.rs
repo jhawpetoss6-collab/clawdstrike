@@ -1499,9 +1499,9 @@ pub struct SearchMatch {
     pub line_number: usize,
     /// Full line text (trimmed to 500 chars max).
     pub line_content: String,
-    /// Byte offset of match start within `line_content`.
+    /// Character offset of match start within `line_content`.
     pub match_start: usize,
-    /// Byte offset of match end within `line_content`.
+    /// Character offset of match end within `line_content`.
     pub match_end: usize,
 }
 
@@ -1537,6 +1537,46 @@ const SKIP_DIRS: &[&str] = &["node_modules", "target", ".git"];
 /// Check whether a character is a word boundary delimiter (not alphanumeric or underscore).
 fn is_word_boundary_char(c: char) -> bool {
     !c.is_alphanumeric() && c != '_'
+}
+
+fn build_search_regex(
+    query: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+    use_regex: bool,
+) -> Result<regex::Regex, String> {
+    let pattern = if use_regex {
+        if whole_word {
+            format!(r"\b{}\b", query)
+        } else {
+            query.to_string()
+        }
+    } else {
+        regex::escape(query)
+    };
+
+    regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|e| format!("Invalid regex: {e}"))
+}
+
+fn truncate_search_line(line: &str) -> (String, usize) {
+    if line.chars().count() <= MAX_LINE_CONTENT_LEN {
+        return (line.to_string(), line.chars().count());
+    }
+
+    let truncate_at = line
+        .char_indices()
+        .nth(MAX_LINE_CONTENT_LEN)
+        .map(|(idx, _)| idx)
+        .unwrap_or(line.len());
+
+    (line[..truncate_at].to_string(), MAX_LINE_CONTENT_LEN)
+}
+
+fn byte_offset_to_char_offset(line: &str, byte_offset: usize) -> usize {
+    line[..byte_offset].chars().count()
 }
 
 /// Walk a directory tree recursively, collecting file paths that are eligible for search.
@@ -1611,28 +1651,8 @@ pub async fn search_in_project(
 
     let query_clone = query.clone();
     tokio::task::spawn_blocking(move || {
-        // Build the regex or prepare the literal query.
-        let compiled_regex = if use_regex {
-            let pattern = if whole_word {
-                format!(r"\b{}\b", query_clone)
-            } else {
-                query_clone.clone()
-            };
-            let pattern = if !case_sensitive {
-                format!("(?i){}", pattern)
-            } else {
-                pattern
-            };
-            Some(regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))?)
-        } else {
-            None
-        };
-
-        let literal_query = if !use_regex && !case_sensitive {
-            query_clone.to_lowercase()
-        } else {
-            query_clone.clone()
-        };
+        let compiled_regex =
+            build_search_regex(&query_clone, case_sensitive, whole_word, use_regex)?;
 
         // Collect eligible files.
         let mut file_paths = Vec::new();
@@ -1660,51 +1680,34 @@ pub async fn search_in_project(
                 let line_number = line_idx + 1;
 
                 // Collect matches for this line.
-                let line_matches: Vec<(usize, usize)> = if let Some(ref re) = compiled_regex {
-                    re.find_iter(line).map(|m| (m.start(), m.end())).collect()
-                } else {
-                    // Literal search.
-                    let haystack = if !case_sensitive {
-                        line.to_lowercase()
-                    } else {
-                        line.to_string()
-                    };
-                    let mut matches = Vec::new();
-                    let mut start = 0;
-                    while let Some(pos) = haystack[start..].find(&literal_query) {
-                        let abs_start = start + pos;
-                        let abs_end = abs_start + literal_query.len();
-
-                        // Whole-word check for literal mode.
-                        if whole_word {
-                            let before_ok = if abs_start == 0 {
-                                true
-                            } else {
-                                // Check the character before the match in the original line.
-                                line[..abs_start]
-                                    .chars()
-                                    .next_back()
-                                    .map_or(true, is_word_boundary_char)
-                            };
-                            let after_ok = if abs_end >= line.len() {
-                                true
-                            } else {
-                                line[abs_end..]
-                                    .chars()
-                                    .next()
-                                    .map_or(true, is_word_boundary_char)
-                            };
-                            if before_ok && after_ok {
-                                matches.push((abs_start, abs_end));
-                            }
-                        } else {
-                            matches.push((abs_start, abs_end));
+                let line_matches: Vec<(usize, usize)> = compiled_regex
+                    .find_iter(line)
+                    .filter(|m| {
+                        if !whole_word || use_regex {
+                            return true;
                         }
 
-                        start = abs_end.max(start + 1);
-                    }
-                    matches
-                };
+                        let before_ok = if m.start() == 0 {
+                            true
+                        } else {
+                            line[..m.start()]
+                                .chars()
+                                .next_back()
+                                .map_or(true, is_word_boundary_char)
+                        };
+                        let after_ok = if m.end() >= line.len() {
+                            true
+                        } else {
+                            line[m.end()..]
+                                .chars()
+                                .next()
+                                .map_or(true, is_word_boundary_char)
+                        };
+
+                        before_ok && after_ok
+                    })
+                    .map(|m| (m.start(), m.end()))
+                    .collect();
 
                 for (match_start, match_end) in line_matches {
                     if all_matches.len() >= MAX_SEARCH_MATCHES {
@@ -1713,15 +1716,13 @@ pub async fn search_in_project(
                     }
 
                     // Truncate line content to MAX_LINE_CONTENT_LEN.
-                    let line_content = if line.len() > MAX_LINE_CONTENT_LEN {
-                        line[..MAX_LINE_CONTENT_LEN].to_string()
-                    } else {
-                        line.to_string()
-                    };
+                    let (line_content, line_content_len_chars) = truncate_search_line(line);
 
-                    // Clamp match offsets to truncated line.
-                    let clamped_start = match_start.min(line_content.len());
-                    let clamped_end = match_end.min(line_content.len());
+                    // Clamp match offsets to the character length of truncated line content.
+                    let clamped_start =
+                        byte_offset_to_char_offset(line, match_start).min(line_content_len_chars);
+                    let clamped_end =
+                        byte_offset_to_char_offset(line, match_end).min(line_content_len_chars);
 
                     file_had_match = true;
                     all_matches.push(SearchMatch {
@@ -2464,6 +2465,66 @@ guards: {}
 
         let err = validate_file_path(&path).unwrap_err();
         assert_eq!(err, "Refusing to access sensitive file");
+    }
+
+    #[tokio::test]
+    async fn search_in_project_handles_case_insensitive_unicode_literal_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("unicode.txt");
+        std::fs::write(&file_path, "foo ẞ bar\n").unwrap();
+
+        let result = search_in_project(
+            dir.path().to_string_lossy().to_string(),
+            "ß".into(),
+            false,
+            true,
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.file_count, 1);
+        assert_eq!(result.total_matches, 1);
+        assert_eq!(result.matches.len(), 1);
+
+        let first_match = &result.matches[0];
+        assert_eq!(first_match.file_path, "unicode.txt");
+        assert_eq!(first_match.line_number, 1);
+        assert_eq!(first_match.line_content, "foo ẞ bar");
+        assert_eq!(first_match.match_start, 4);
+        assert_eq!(first_match.match_end, 5);
+    }
+
+    #[tokio::test]
+    async fn search_in_project_truncates_multibyte_lines_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("emoji.txt");
+        let prefix = "😀".repeat(MAX_LINE_CONTENT_LEN);
+        std::fs::write(&file_path, format!("{prefix}needle\n")).unwrap();
+
+        let result = search_in_project(
+            dir.path().to_string_lossy().to_string(),
+            "needle".into(),
+            true,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.file_count, 1);
+        assert_eq!(result.total_matches, 1);
+        assert_eq!(result.matches.len(), 1);
+
+        let first_match = &result.matches[0];
+        assert_eq!(first_match.file_path, "emoji.txt");
+        assert_eq!(first_match.line_content, prefix);
+        assert_eq!(
+            first_match.line_content.chars().count(),
+            MAX_LINE_CONTENT_LEN
+        );
+        assert_eq!(first_match.match_start, MAX_LINE_CONTENT_LEN);
+        assert_eq!(first_match.match_end, MAX_LINE_CONTENT_LEN);
     }
 
     // =======================================================================
