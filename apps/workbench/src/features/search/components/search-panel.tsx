@@ -339,7 +339,13 @@ export function SearchPanelConnected() {
       loading={loading}
       error={error}
       onQueryChange={actions.setQuery}
-      onOptionToggle={(key) => actions.setOption(key, !options[key])}
+      onOptionToggle={(key) => {
+        const nextValue = !options[key];
+        actions.setOption(key, nextValue);
+        if (searchRootPath && query.trim()) {
+          void actions.performSearch(searchRootPath);
+        }
+      }}
       onSearch={() => searchRootPath && actions.performSearch(searchRootPath)}
       onResultClick={async (match) => {
         if (!searchRootPath) return;
