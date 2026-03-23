@@ -1,6 +1,17 @@
 import "@testing-library/jest-dom/vitest";
 import { beforeEach } from "vitest";
 
+// jsdom does not implement ResizeObserver. Provide a minimal stub so
+// components that rely on it (e.g. PaneTabBar overflow detection) don't
+// throw and trip the ErrorBoundary during tests.
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof globalThis.ResizeObserver;
+}
+
 function createStorageMock(): Storage {
   let store: Record<string, string> = {};
 

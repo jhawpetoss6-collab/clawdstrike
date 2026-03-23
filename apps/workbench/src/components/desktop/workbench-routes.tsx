@@ -187,6 +187,8 @@ export function normalizeWorkbenchRoute(route: string): string {
       return "/editor?panel=guards";
     case "/compare":
       return "/editor?panel=compare";
+    case "/simulator":
+      return "/lab?tab=simulate";
     case "/delegation":
       return "/topology?tab=delegation";
     case "/hierarchy":
