@@ -33,6 +33,9 @@ function ExplorerPanelConnected() {
       project={project}
       onToggleDir={actions.toggleDir}
       onOpenFile={(file) => {
+        // TODO: Load file content via openFileByPath before opening the editor pane.
+        // openFileByPath is only available through the useWorkbench() React context,
+        // which is not accessible here. For now we open the pane without pre-loading.
         usePaneStore.getState().openApp("/editor", file.name);
       }}
       onExpandAll={actions.expandAll}
@@ -55,10 +58,20 @@ function ExplorerPanelConnected() {
         }
       }}
       onRenameFile={async (file, newName) => {
-        await actions.renameFile(file.path, newName);
+        // Resolve relative path against project root when available
+        const rootPath = useProjectStore.getState().project?.rootPath;
+        const resolvedPath = rootPath && !file.path.startsWith("/")
+          ? `${rootPath}/${file.path}`
+          : file.path;
+        await actions.renameFile(resolvedPath, newName);
       }}
       onDeleteFile={async (file) => {
-        await actions.deleteFile(file.path);
+        // Resolve relative path against project root when available
+        const rootPath = useProjectStore.getState().project?.rootPath;
+        const resolvedPath = rootPath && !file.path.startsWith("/")
+          ? `${rootPath}/${file.path}`
+          : file.path;
+        await actions.deleteFile(resolvedPath);
       }}
     />
   );

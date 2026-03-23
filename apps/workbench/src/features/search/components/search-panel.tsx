@@ -327,6 +327,10 @@ export function SearchPanelConnected() {
       onOptionToggle={(key) => actions.setOption(key, !options[key])}
       onSearch={() => project && actions.performSearch(project.rootPath)}
       onResultClick={(match) => {
+        // TODO: Load file content via openFileByPath and navigate to match.lineNumber.
+        // openFileByPath is only available through the useWorkbench() React context,
+        // which is not accessible from this connected component. For now we open
+        // the editor pane without pre-loading or scrolling to the match position.
         usePaneStore.getState().openApp("/editor", match.filePath);
       }}
     />
