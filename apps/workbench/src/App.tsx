@@ -2,11 +2,11 @@ import { Component, Suspense, useEffect } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { HashRouter, useRoutes } from "react-router-dom";
 import { ToastProvider } from "@/components/ui/toast";
+import { HintSettingsProvider, useHintSettingsSafe } from "@/features/settings/use-hint-settings";
 import { DesktopLayout } from "@/components/desktop/desktop-layout";
 import { IdentityPrompt } from "@/components/workbench/identity/identity-prompt";
 import { useOperator } from "@/features/operator/stores/operator-store";
 import { useFleetConnection } from "@/features/fleet/use-fleet-connection";
-import { useHintSettingsSafe } from "@/features/settings/use-hint-settings";
 import { useMultiPolicyBootstrap } from "@/features/policy/stores/multi-policy-store";
 import { secureStore, migrateCredentialsToStronghold } from "@/features/settings/secure-store";
 
@@ -172,7 +172,11 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 }
 
 function AppProviders({ children }: { children: ReactNode }) {
-  return <ToastProvider>{children}</ToastProvider>;
+  return (
+    <HintSettingsProvider>
+      <ToastProvider>{children}</ToastProvider>
+    </HintSettingsProvider>
+  );
 }
 
 /**
