@@ -1718,15 +1718,19 @@ pub async fn search_in_project(
                     .map(|m| (m.start(), m.end()))
                     .collect();
 
+                if line_matches.is_empty() {
+                    continue;
+                }
+
+                // Truncate line content once per line; every match on the line shares it.
+                let (line_content, line_content_len_chars) = truncate_search_line(line);
+
                 for (match_start, match_end) in line_matches {
                     if all_matches.len() >= MAX_SEARCH_MATCHES {
                         truncated = true;
                         search_limit_hit = true;
                         break;
                     }
-
-                    // Truncate line content to MAX_LINE_CONTENT_LEN.
-                    let (line_content, line_content_len_chars) = truncate_search_line(line);
 
                     // Clamp match offsets to the character length of truncated line content.
                     let clamped_start =
@@ -1738,7 +1742,7 @@ pub async fn search_in_project(
                     all_matches.push(SearchMatch {
                         file_path: rel_path.clone(),
                         line_number,
-                        line_content,
+                        line_content: line_content.clone(),
                         match_start: clamped_start,
                         match_end: clamped_end,
                     });
